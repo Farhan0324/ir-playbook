@@ -1,7 +1,7 @@
 # IRP-DependencyCVE: Software Dependency Vulnerability (CVE) in a Container Image
 
-> **Playbook Version:** 1.0
-> **Last Reviewed:** 2026-07-14
+> **Playbook Version:** 1.2
+> **Last Reviewed:** 2026-07-31
 > **Status:** `Draft`
 > **NIST Framework:** SP 800-61r3 (CSF 2.0 Community Profile)
 > **Related Playbooks:** *(add as applicable)*
@@ -119,6 +119,8 @@ Open the finding in Security Hub (or the Inspector console) and record the essen
 - **CVSS** and, if it's there, **EPSS** - how bad it is if exploited, and how likely it is. Both feed the severity call.
 - **Affected resource** - the ECR repository, image **digest**, account, and Region.
 
+**Identify which AWS account the finding belongs to before going further.** The account ID on the finding is not always the account you're viewing it from - Security Hub commonly aggregates findings from many member accounts into a delegated admin account, so the account shown is the *owning* account, not necessarily the one you're logged into. Cross-check that account ID against your account inventory (AWS Organizations console, or your internal account-mapping doc) to identify the environment and owning team - this determines whose credentials/role you need to inspect the resource, and whether this is a **cross-account finding**, which changes how you approach 2.3 below.
+
 Then cross-check the fixed version against the authoritative source (NVD). NVD expresses the fix as version *ranges* (for example, "vulnerable up to, excluding, 4.1.133"). If several CVEs affect the same library at once, note the single **highest** fixed version that clears all of them - you'll fix to that one version rather than patching each CVE separately.
 
 > **Warning:** If there is any sign the vulnerability is being actively exploited (a correlated GuardDuty finding, anomalous activity on the resource), stop treating this as routine patching and escalate to the incident-response process. Return here only once the incident is contained.
@@ -132,21 +134,28 @@ In ECR, locate the image by its **digest** (the `sha256:…` value from the find
 
 ### 2.3 Find the Build Repository
 
-The affected image's repository name maps directly to the GitHub repository that builds it, so you can usually find it by name. In the GitHub organization, search for the repository matching the image/service name from the finding.
+The affected image's repository name often maps directly to the GitHub repository that builds it, so start there. In practice, name search resolves cleanly for most single-account container-image findings, but fails or is ambiguous often enough for **Lambda functions and cross-account findings** that you should expect to need a fallback, not treat it as a rare edge case.
 
 - **Search by name.** Take the service/repository name from the ECR path (from the finding's affected resource) and search for it in the GitHub organization. The matching repository is the one that builds the image.
 - **Confirm it's the right repo.** Open the repository and verify it builds the affected image - check for a `Dockerfile` and a CI workflow (for example under `.github/workflows/`) that builds and pushes to the ECR path from the finding.
+- **Confirm the repo is active.** If the repository is archived, the standard PR flow in 4.4 does not apply - see the note there before going further.
 
-If the name search doesn't resolve it immediately, fall back to:
+If the name search doesn't resolve it immediately, the right fallback depends on what kind of resource is affected:
 
+**For a container image (ECR-backed finding):**
 - **OCI source labels.** Well-built images carry `org.opencontainers.image.source` (the repo URL) and `org.opencontainers.image.revision` (the exact Git commit); inspect the image config/manifest to read them.
 - **Tag as a Git SHA.** If the image tag is a commit hash, search that SHA in the organization (GitHub global search → Commits).
+
+**For a Lambda function or any resource with no container image** (for example, a zip-deployed Lambda) - the two methods above don't apply, since there's no image to read a label or tag from:
+- **Trace via CloudFormation.** Find the CloudFormation stack that deployed the resource (the Lambda console shows the owning stack under Configuration, or search the function ARN/name in CloudFormation) and read the stack's template or resource metadata - it typically references the source repository or build pipeline that deployed it.
 
 Note the **owning team** and the **build repository** before making any change - the fix will be their responsibility to review and release.
 
 ### 2.4 Trace the Vulnerable Dependency (Local Investigation)
 
 The flagged library is almost always a *transitive* dependency - nothing in the project declares it directly - so you need to resolve the full dependency tree to see the installed version and, most importantly, **what pulls it in**. The reliable way is to build the project locally and ask the build tool. Work through these steps in order.
+
+> Steps 1-6 below are written for a JVM/Gradle service - the most common case in this environment. If the build repository is a Python service instead, skip to the **Python/pip equivalent** in Appendix A for the equivalent commands, then come back to Step 7 below regardless of ecosystem.
 
 #### Step 1 - Clone the build repository
 
@@ -263,6 +272,25 @@ The Maven equivalent for tracing a transitive dependency is:
 mvn dependency:tree -Dincludes=:
 ```
 
+For a Python service, see the **Python/pip equivalent** in Appendix A.
+
+#### Step 7 - If the package manager shows nothing, check the OS layer before calling it a false positive
+
+Not finding the package in your language's dependency tree (Gradle, Maven, or pip) does not by itself mean the finding is a false positive. The library can still be genuinely present as an **OS package** rather than a language-level one - for example, a Python wrapper library that depends on a system package (`libmariadb-dev` or similar) installed via `apt`/`apk` in the Dockerfile, which never shows up in `pip show` or a Gradle/Maven tree at all.
+
+Before writing "not present, false positive":
+
+1. Reproduce the image build locally (`docker build` from the repo's Dockerfile).
+2. Check the OS package manager inside the built image:
+   ```bash
+   docker run --rm <image> dpkg -l | grep -i <package>   # Debian/Ubuntu base
+   docker run --rm <image> apk info | grep -i <package>  # Alpine base
+   ```
+3. If it's genuinely present at the OS layer, this is now an OS/base-image finding, not a language-dependency one - see [Out of Scope](#out-of-scope) and route it to the base-image update process instead of closing it here.
+4. Only conclude false positive once **both** the language package manager and the OS layer show the package absent.
+
+> **Warning:** Skipping this step is how a real vulnerability gets closed as a false positive. Confirm absence at both layers before you do.
+
 ### 2.5 Determine Severity
 
 Combine the finding data with what you learned about exposure in 2.2 to set a priority using the Severity Classification table. The deciding factors are CVSS, EPSS, and Exploit Available, weighted by whether the image is actually deployed and internet-facing. Note the priority and the reasoning on the ticket, so the remediation track is clear.
@@ -376,6 +404,7 @@ If the vulnerable library comes from a shared base image or an internal library 
 
 - [ ] Open a pull request on the build repository.
 - [ ] Tag the owning team's CODEOWNERS for review.
+- [ ] If the repository is **archived**, the standard PR flow above is not possible - GitHub blocks pushes and PRs to archived repos outright. Do not attempt to unarchive it yourself. Escalate to the repository owner or org admin with two questions: (1) can it be unarchived to land this fix, or (2) is the service actually deprecated, in which case the right eradication action is decommissioning the running image/function, not patching it. Document which path was taken on the ticket.
 
 > **Warning:** Don't push a change directly into a service you don't own. Open a PR and let the owning team review and release it - they know the release process and whether the bump affects anything else.
 
@@ -508,6 +537,28 @@ mkdir -p ~/.gradle
 mvn dependency:tree -Dincludes=<group>:<artifact>
 ```
 
+**Python/pip equivalent (if the project uses pip)**
+
+```bash
+# Set up a virtual environment matching the project
+# (check for requirements.txt / pyproject.toml / Pipfile to see the actual install method)
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt   # or: pip install -e . / poetry install / pipenv install
+
+# Confirm the installed version
+pip show <package>
+
+# Immediate parents only
+pip show <package> | grep Required-by
+
+# Full reverse dependency chain - the pip equivalent of Gradle's dependencyInsight
+pip install pipdeptree
+pipdeptree -r -p <package>
+```
+
+If `pip show` returns nothing, don't conclude the package is absent - see Part 2, Step 7 (checking the OS layer) before closing the finding as a false positive.
+
 ---
 
 ## Appendix B - Reference Links
@@ -528,3 +579,5 @@ mvn dependency:tree -Dincludes=<group>:<artifact>
 | Version | Date | Author | Change Summary |
 |---|---|---|---|
 | 1.0 | yyyy-mm-dd | *(Author)* | Initial draft |
+| 1.1 | 2026-07-29 | *(Author)* | Added pip/Python tracing (2.4 Step 6 note + Appendix A); added OS-layer check before ruling a finding a false positive (2.4 Step 7); added archived-repo escalation branch (2.3, 4.4); reframed repo-mapping fallbacks by resource type and added CloudFormation stack tracing for non-image resources (2.3). Based on findings from a real response (pyOpenSSL, aiohttp, mariadb, Zetes, Dagster, pla-awscosts). |
+| 1.2 | 2026-07-31 | *(Author)* | Added a step to 2.1 to identify and verify the AWS account a finding belongs to before proceeding, since Security Hub aggregation can show a member account different from the one you're viewing findings in. |

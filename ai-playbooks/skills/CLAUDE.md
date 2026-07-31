@@ -55,9 +55,11 @@ Look for these characteristics:
 
 # Investigation Resilience
 Some investigation paths get blocked. Do not stop - find an equivalent path:
-- The GitHub Dependency graph does not show a transitive dependency → resolve the tree locally with `dependencyInsight`.
+- The GitHub Dependency graph does not show a transitive dependency → resolve the tree locally with `dependencyInsight` (Gradle/Maven) or `pipdeptree` (Python).
 - A local build fails on a private package (`Username must not be null!`) → configure `~/.gradle/gradle.properties` with a read-only `read:packages` token.
-- An ECR image name does not match a repo → map via image tag (Git SHA) or OCI labels (`org.opencontainers.image.source`).
+- An ECR image name does not match a repo → map via image tag (Git SHA) or OCI labels (`org.opencontainers.image.source`) - but only for container-image resources. For a Lambda function or anything without a container image, trace it via its CloudFormation stack instead.
+- A package manager shows the library as not installed → do not conclude false positive; check the OS layer (`dpkg`/`apk`) inside a reproduced build first.
+- The build repository is archived → the standard PR flow doesn't apply; escalate to the owner to unarchive or confirm deprecation instead of patching.
 
 # Tool selection
 Use the most efficient tool available:

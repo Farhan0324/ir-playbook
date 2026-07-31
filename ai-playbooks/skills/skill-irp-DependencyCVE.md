@@ -41,6 +41,8 @@ Record the fields that drive every later decision:
 - **CVSS** (`Cvss`) and **EPSS** (`EpssScore`) - impact and likelihood.
 - **Affected resource** - ECR repository, image **digest**, account, Region.
 
+**Identify which AWS account the finding belongs to before going further.** The account ID on the finding is not always the account you're viewing it from - Security Hub commonly aggregates findings from member accounts into a delegated admin account, so the account shown is the *owning* account, not the one you're logged into. Cross-check it against your account inventory to identify the environment and owning team - this determines which credentials/role to use, and whether this is a cross-account finding, which changes the approach in 1.4 below.
+
 Cross-check the fixed version against NVD, which lists vulnerable version *ranges*. If several CVEs affect the same library, select the single **highest** fixed version that clears all of them.
 
 > **Warning:** If there is any sign of active exploitation (a correlated GuardDuty finding, anomalous activity on the resource), stop treating this as routine patching and escalate to the incident-response process. Return here only once the incident is contained.
@@ -53,11 +55,12 @@ In ECR, locate the image by its **digest** (`sha256:…` - exact, whereas a tag 
 
 ### 1.4 Find the Build Repository
 
-The image's repository name maps directly to the service, so search for it by name in the source-code organization.
+The image's repository name often maps directly to the service, so search for it by name first. Name search fails or is ambiguous often enough for **Lambda functions and cross-account findings** that you should treat the fallbacks below as expected, not exotic.
 
 - **Search by name** for the service/repository name from the ECR path in the finding.
-- **Confirm** the repository builds the image - check for a `Dockerfile` and a CI workflow that pushes to the ECR path from the finding.
-- **Fallback:** OCI labels `org.opencontainers.image.source` (repo URL) and `org.opencontainers.image.revision` (Git commit), or search the image tag as a Git SHA across the org.
+- **Confirm** the repository builds the image - check for a `Dockerfile` and a CI workflow that pushes to the ECR path from the finding. Also confirm the repo is not archived - if it is, see 3.4 before proceeding.
+- **Fallback for a container-image resource:** OCI labels `org.opencontainers.image.source` (repo URL) and `org.opencontainers.image.revision` (Git commit), or search the image tag as a Git SHA across the org.
+- **Fallback for a Lambda function or any resource without a container image:** the methods above don't apply since there's no image to read a label or tag from - trace it via its CloudFormation stack instead (the deploying stack's template/resources typically reference the source repo or pipeline).
 
 Document the **owning team** and the **build repository**.
 
@@ -106,6 +109,28 @@ mkdir -p ~/.gradle
 ```
 
 > **Warning:** Treat the token as a password - `read:packages` only, org-scoped, short expiry, kept in `~/.gradle/gradle.properties` outside the repo so it is never committed.
+
+**Python/pip equivalent** (if the build repo is a Python service rather than JVM):
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt   # or the project's actual install method
+
+pip show <package>                        # installed version
+pip show <package> | grep Required-by     # immediate parents only
+
+pip install pipdeptree
+pipdeptree -r -p <package>                # full reverse dependency chain
+```
+
+**Before concluding a package is absent (either ecosystem), check the OS layer.** A package manager showing nothing installed does not mean false positive - the library may be installed as an OS package instead (for example, a Python wrapper depending on a system library pulled in via `apt`/`apk` in the Dockerfile). Reproduce the image build and check:
+
+```bash
+docker run --rm <image> dpkg -l | grep -i <package>    # Debian/Ubuntu base
+docker run --rm <image> apk info | grep -i <package>   # Alpine base
+```
+
+If it's present at the OS layer, this is now an OS/base-image finding - see the playbook's Out of Scope section and route it to the base-image update process instead of closing it here. Only call it a false positive once both layers show the package absent.
 
 ### 1.6 Document and Determine Severity
 
@@ -214,6 +239,7 @@ Commit the updated `gradle.lockfile` alongside the build-file change.
 
 - [ ] Open a pull request on the build repository.
 - [ ] Tag the owning team's CODEOWNERS for review.
+- [ ] If the repository is **archived**, the PR flow above isn't possible - GitHub blocks it outright. Escalate to the repository owner or org admin: either unarchive it to land the fix, or confirm the service is deprecated and decommission the image/function instead of patching it. Document which path was taken.
 
 > **Warning:** Do not push directly into a service you do not own. Open a PR and let the owning team review and release it.
 
