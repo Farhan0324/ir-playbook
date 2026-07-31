@@ -1,7 +1,7 @@
 # IRP-DependencyCVE: Software Dependency Vulnerability (CVE) in a Container Image
 
-> **Playbook Version:** 1.1
-> **Last Reviewed:** 2026-07-29
+> **Playbook Version:** 1.2
+> **Last Reviewed:** 2026-07-31
 > **Status:** `Draft`
 > **NIST Framework:** SP 800-61r3 (CSF 2.0 Community Profile)
 > **Related Playbooks:** *(add as applicable)*
@@ -118,6 +118,8 @@ Open the finding in Security Hub (or the Inspector console) and record the essen
 - **Fix Available** (`YES` / `NO` / `PARTIAL`) and **Exploit Available** (`YES` / `NO`).
 - **CVSS** and, if it's there, **EPSS** - how bad it is if exploited, and how likely it is. Both feed the severity call.
 - **Affected resource** - the ECR repository, image **digest**, account, and Region.
+
+**Identify which AWS account the finding belongs to before going further.** The account ID on the finding is not always the account you're viewing it from - Security Hub commonly aggregates findings from many member accounts into a delegated admin account, so the account shown is the *owning* account, not necessarily the one you're logged into. Cross-check that account ID against your account inventory (AWS Organizations console, or your internal account-mapping doc) to identify the environment and owning team - this determines whose credentials/role you need to inspect the resource, and whether this is a **cross-account finding**, which changes how you approach 2.3 below.
 
 Then cross-check the fixed version against the authoritative source (NVD). NVD expresses the fix as version *ranges* (for example, "vulnerable up to, excluding, 4.1.133"). If several CVEs affect the same library at once, note the single **highest** fixed version that clears all of them - you'll fix to that one version rather than patching each CVE separately.
 
@@ -578,3 +580,4 @@ If `pip show` returns nothing, don't conclude the package is absent - see Part 2
 |---|---|---|---|
 | 1.0 | yyyy-mm-dd | *(Author)* | Initial draft |
 | 1.1 | 2026-07-29 | *(Author)* | Added pip/Python tracing (2.4 Step 6 note + Appendix A); added OS-layer check before ruling a finding a false positive (2.4 Step 7); added archived-repo escalation branch (2.3, 4.4); reframed repo-mapping fallbacks by resource type and added CloudFormation stack tracing for non-image resources (2.3). Based on findings from a real response (pyOpenSSL, aiohttp, mariadb, Zetes, Dagster, pla-awscosts). |
+| 1.2 | 2026-07-31 | *(Author)* | Added a step to 2.1 to identify and verify the AWS account a finding belongs to before proceeding, since Security Hub aggregation can show a member account different from the one you're viewing findings in. |

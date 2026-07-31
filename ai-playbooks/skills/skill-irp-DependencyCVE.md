@@ -41,6 +41,8 @@ Record the fields that drive every later decision:
 - **CVSS** (`Cvss`) and **EPSS** (`EpssScore`) - impact and likelihood.
 - **Affected resource** - ECR repository, image **digest**, account, Region.
 
+**Identify which AWS account the finding belongs to before going further.** The account ID on the finding is not always the account you're viewing it from - Security Hub commonly aggregates findings from member accounts into a delegated admin account, so the account shown is the *owning* account, not the one you're logged into. Cross-check it against your account inventory to identify the environment and owning team - this determines which credentials/role to use, and whether this is a cross-account finding, which changes the approach in 1.4 below.
+
 Cross-check the fixed version against NVD, which lists vulnerable version *ranges*. If several CVEs affect the same library, select the single **highest** fixed version that clears all of them.
 
 > **Warning:** If there is any sign of active exploitation (a correlated GuardDuty finding, anomalous activity on the resource), stop treating this as routine patching and escalate to the incident-response process. Return here only once the incident is contained.
