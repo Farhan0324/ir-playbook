@@ -57,6 +57,12 @@ In ECR, locate the image by its **digest** (`sha256:…` - exact, whereas a tag 
 
 The image's repository name often maps directly to the service, so search for it by name first. Name search fails or is ambiguous often enough for **Lambda functions and cross-account findings** that you should treat the fallbacks below as expected, not exotic.
 
+**For an orchestration/workflow-platform image reported as vulnerable, determine which component this is before searching for a repo.** These platforms have two categories of image: the **platform instance itself** (owned and upgraded by the platform team) and **pipeline/job images** built and deployed on top of the platform by an individual team. Answer this first - it decides the owning team, the build repository, and the remediation path below.
+
+- [ ] Is the image referenced by a pinned digest, or by a mutable tag (e.g. `latest`)?
+- [ ] Is this image actually running as a deployed service, or only sitting in the registry unused?
+- [ ] When was this pipeline/image last rebuilt?
+
 - **Search by name** for the service/repository name from the ECR path in the finding.
 - **Confirm** the repository builds the image - check for a `Dockerfile` and a CI workflow that pushes to the ECR path from the finding. Also confirm the repo is not archived - if it is, see 3.4 before proceeding.
 - **Fallback for a container-image resource:** OCI labels `org.opencontainers.image.source` (repo URL) and `org.opencontainers.image.revision` (Git commit), or search the image tag as a Git SHA across the org.
@@ -194,6 +200,8 @@ Identify why the vulnerable version was present (from the trace in Part 1):
 - A **framework BOM** setting the version (e.g. Spring Boot's `netty.version`) at an old patch level.
 - A **lockfile** (`gradle.lockfile`) freezing the version until regenerated.
 - A **shared base image or common library** carrying the version into many services.
+- **An unpinned image reference in a pipeline/build definition** - a mutable tag (e.g. `latest`) gives no signal when the upstream image changes, so nothing ever triggers a rebuild; the image only updates incidentally, when unrelated code changes happen to trigger a new deployment.
+- **A rebuilt image that was never redeployed** - pushing a new image to the registry doesn't by itself update a running service. Confirm the service actually picked it up.
 
 ### 3.2 Choose the Target Version
 
@@ -234,6 +242,8 @@ Commit the updated `gradle.lockfile` alongside the build-file change.
 > **Warning:** If a `gradle.lockfile` exists and you do not run `--write-locks`, the fix silently does nothing - the build stays on the locked version. Always check for a lockfile before assuming a version bump took effect.
 
 **Shared base image or common library** - fix it at that shared layer so every consumer picks up the patch at once.
+
+**Unpinned image tag in a pipeline/build definition** - pin the image to its digest instead of a mutable tag. Each team manually updates their own pipeline's build definition and triggers a rebuild - this is a per-pipeline fix, not a global one: applying it to one team's pipeline doesn't fix another team's, so the owning team must apply the same change themselves.
 
 ### 3.4 Open the Change
 

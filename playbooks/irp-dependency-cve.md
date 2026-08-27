@@ -1,7 +1,7 @@
 # IRP-DependencyCVE: Software Dependency Vulnerability (CVE) in a Container Image
 
-> **Playbook Version:** 1.2
-> **Last Reviewed:** 2026-07-31
+> **Playbook Version:** 1.3
+> **Last Reviewed:** 2026-08-24
 > **Status:** `Draft`
 > **NIST Framework:** SP 800-61r3 (CSF 2.0 Community Profile)
 > **Related Playbooks:** *(add as applicable)*
@@ -135,6 +135,12 @@ In ECR, locate the image by its **digest** (the `sha256:…` value from the find
 ### 2.3 Find the Build Repository
 
 The affected image's repository name often maps directly to the GitHub repository that builds it, so start there. In practice, name search resolves cleanly for most single-account container-image findings, but fails or is ambiguous often enough for **Lambda functions and cross-account findings** that you should expect to need a fallback, not treat it as a rare edge case.
+
+**For an orchestration/workflow-platform image reported as vulnerable, determine which component this is before searching for a repo.** These platforms have two categories of image: the **platform instance itself** (owned and upgraded by the platform team) and **pipeline/job images** built and deployed on top of the platform by an individual team. Answer this first - it decides the owning team, the build repository, and the remediation path below.
+
+- [ ] Is the image referenced by a pinned digest, or by a mutable tag (e.g. `latest`)?
+- [ ] Is this image actually running as a deployed service, or only sitting in the registry unused?
+- [ ] When was this pipeline/image last rebuilt?
 
 - **Search by name.** Take the service/repository name from the ECR path (from the finding's affected resource) and search for it in the GitHub organization. The matching repository is the one that builds the image.
 - **Confirm it's the right repo.** Open the repository and verify it builds the affected image - check for a `Dockerfile` and a CI workflow (for example under `.github/workflows/`) that builds and pushes to the ECR path from the finding.
@@ -351,6 +357,8 @@ Before fixing, be clear on *why* the vulnerable version was there - you already 
 - **A framework BOM** setting the version (for example, Spring Boot's `netty.version`) that shipped with an old patch level.
 - **A lockfile** (`gradle.lockfile`) freezing the version, so the build keeps resolving the old one until it's regenerated.
 - **A shared base image or common library** carrying the outdated version into every service that uses it.
+- **An unpinned image reference in a pipeline/build definition** - a mutable tag (e.g. `latest`) gives no signal when the upstream image changes, so nothing ever triggers a rebuild; the image only updates incidentally, when unrelated code changes happen to trigger a new deployment.
+- **A rebuilt image that was never redeployed** - pushing a new image to the registry doesn't by itself update a running service. Confirm the service actually picked it up.
 
 Which one it is decides how you apply the fix in 4.2.
 
@@ -399,6 +407,9 @@ This rewrites `gradle.lockfile` with the new versions. Commit the updated lockfi
 
 **If the source is a shared base image or common library.**
 If the vulnerable library comes from a shared base image or an internal library used by several services, fix it there so every consumer picks up the patched version at once, rather than patching each service separately.
+
+**If the source is an unpinned image tag in a pipeline/build definition.**
+Pin the image to its digest instead of a mutable tag. Each team manually updates their own pipeline's build definition and triggers a rebuild - this is a per-pipeline fix, not a global one: applying it to one team's pipeline doesn't fix another team's, so the owning team must apply the same change themselves.
 
 ### 4.4 Open the Change
 
@@ -581,3 +592,4 @@ If `pip show` returns nothing, don't conclude the package is absent - see Part 2
 | 1.0 | yyyy-mm-dd | *(Author)* | Initial draft |
 | 1.1 | 2026-07-29 | *(Author)* | Added pip/Python tracing (2.4 Step 6 note + Appendix A); added OS-layer check before ruling a finding a false positive (2.4 Step 7); added archived-repo escalation branch (2.3, 4.4); reframed repo-mapping fallbacks by resource type and added CloudFormation stack tracing for non-image resources (2.3). Based on findings from a real response (pyOpenSSL, aiohttp, mariadb, Zetes, Dagster, pla-awscosts). |
 | 1.2 | 2026-07-31 | *(Author)* | Added a step to 2.1 to identify and verify the AWS account a finding belongs to before proceeding, since Security Hub aggregation can show a member account different from the one you're viewing findings in. |
+| 1.3 | 2026-08-24 | *(Author)* | Added guidance for orchestration/workflow-platform pipeline images: a triage step to distinguish the platform instance from a pipeline/job image (2.3), root causes for an unpinned mutable image tag and a rebuilt-but-not-redeployed image (4.1), and the corresponding manual per-pipeline fix of pinning to a digest (4.3). Based on findings from a real response involving a data-pipeline orchestration platform. |
