@@ -7,6 +7,14 @@ description: Incident response playbook for software dependency vulnerabilities 
 ## Incident Type
 Software Dependency Vulnerability - When a third-party library packaged inside a container image is reported as vulnerable (a CVE) by Amazon Inspector and surfaced in AWS Security Hub. The vulnerable library is commonly a transitive dependency pulled in by an upstream framework, SDK, or shared internal library, so its version is controlled by a build-tool dependency manager rather than declared directly. This requires tracing the library to the build repository and pinning a patched version.
 
+## Action gates
+
+Part 1 and Part 5 are read-only: reading findings, locating the image, searching for the build repository, resolving the dependency tree, sweeping for the same CVE elsewhere. Execute those freely.
+
+**Parts 2, 3 and 4 change something** — a repository, an image, a running service, or live traffic. Before each: state what you are about to do, show the exact command or diff, say what it may break and whether it is reversible, then ask and wait. Silence is not consent, and one approval covers one action, not a batch.
+
+Two things here are never yours to decide, regardless of how clear the fix looks: **pushing into a service you do not own** (open a PR, let the owning team release it) and **a change at a shared layer** — a shared base image, a common internal library, a framework BOM — which patches every consumer at once and forces every consumer to rebuild. Name that blast radius when you ask.
+
 ## Quick Reference
 
 | Phase | Key Action | Verification |
@@ -163,6 +171,8 @@ Record the CVE, installed vs fixed version, image digest, build repo, dependency
 
 ### 2.2 Apply Interim Mitigation (only if actively exploitable)
 
+> ⚠️ **Requires operator confirmation.** A WAF rule, a disabled endpoint or a network restriction affects live traffic and legitimate users.
+
 Apply a temporary guard only when the service is exposed, the vulnerable path is reachable, and an exploit exists. Otherwise, prioritize and go straight to Eradication.
 
 ```
@@ -185,7 +195,7 @@ Options: a WAF rule blocking the exploit pattern, disabling the affected endpoin
 - [ ] Export the finding JSON from Inspector / Security Hub.
 - [ ] Keep the resolved dependency output (tree and `dependencyInsight`).
 
->  **Warning:** Do not delete the flagged image - it is the reference for building and verifying the fix, and the record of current state. It is superseded by the new image in Recovery, not removed now.
+> ⚠️ **Never delete the flagged image.** It is the reference for building and verifying the fix, and the record of the state at detection. It is superseded by the new image in Recovery, never removed now. Capture the digest, the tags and the finding JSON *before* anything is rebuilt.
 
 ---
 
@@ -208,6 +218,8 @@ Identify why the vulnerable version was present (from the trace in Part 1):
 Pick the version from the finding and NVD cross-check. If several CVEs affect the library, choose the single **highest** fixed version that clears all of them.
 
 ### 3.3 Apply the Fix
+
+> ⚠️ **Requires operator confirmation before you edit any build file.** Show the diff. A `resolutionStrategy` force applies to every module in the project, and a shared-layer fix reaches every consumer of that layer.
 
 Use the approach that matches how the version is controlled (from 1.5):
 
@@ -247,6 +259,8 @@ Commit the updated `gradle.lockfile` alongside the build-file change.
 
 ### 3.4 Open the Change
 
+> ⚠️ **Requires operator confirmation before you open the PR.** Opening a PR notifies the owning team and puts your change in their queue.
+
 - [ ] Open a pull request on the build repository.
 - [ ] Tag the owning team's CODEOWNERS for review.
 - [ ] If the repository is **archived**, the PR flow above isn't possible - GitHub blocks it outright. Escalate to the repository owner or org admin: either unarchive it to land the fix, or confirm the service is deprecated and decommission the image/function instead of patching it. Document which path was taken.
@@ -260,6 +274,8 @@ Commit the updated `gradle.lockfile` alongside the build-file change.
 **Goal:** Rebuild, redeploy, and confirm the finding clears.
 
 ### 4.1 Rebuild and Redeploy
+
+> ⚠️ **Requires operator confirmation.** A redeploy is the owning team's release, run through their process, not something you trigger.
 
 - [ ] CI builds and pushes a new image from the merged change.
 - [ ] The service is redeployed so the new image supersedes the vulnerable one.
